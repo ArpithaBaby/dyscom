@@ -600,14 +600,94 @@
     });
   }
 
+  const pendingLookups = new Map();
+
+  async function fetchJsonWithTimeout(url, timeoutMs) {
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs || 3000) : null;
+    try {
+      const res = await fetch(url, ctrl ? { signal: ctrl.signal } : undefined);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (_) {
+      return null;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  function fetchWordMeaningOnline(rawWord) {
+    const word = D.normalizeWord(rawWord);
+    if (!word || D.WORD_DICTIONARY[word] || (state.customCache && state.customCache[word])) {
+      return Promise.resolve(D.getWordInfo(word, state.customCache));
+    }
+    if (pendingLookups.has(word)) {
+      return pendingLookups.get(word);
+    }
+
+    const task = (async () => {
+      let enDef = "";
+      // Try exact word, then simple stem if plural/past/gerund
+      const candidates = [word];
+      if (word.endsWith("ies") && word.length > 4) candidates.push(word.slice(0, -3) + "y");
+      else if (word.endsWith("es") && word.length > 4) candidates.push(word.slice(0, -2));
+      else if (word.endsWith("s") && word.length > 3) candidates.push(word.slice(0, -1));
+      if (word.endsWith("ed") && word.length > 4) {
+        candidates.push(word.slice(0, -2));
+        candidates.push(word.slice(0, -1));
+      }
+      if (word.endsWith("ing") && word.length > 5) {
+        candidates.push(word.slice(0, -3));
+        candidates.push(word.slice(0, -3) + "e");
+      }
+
+      for (const cand of candidates) {
+        const data = await fetchJsonWithTimeout(
+          `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(cand)}`,
+          3000
+        );
+        const def = data && data[0] && data[0].meanings && data[0].meanings[0] && data[0].meanings[0].definitions && data[0].meanings[0].definitions[0] && data[0].meanings[0].definitions[0].definition;
+        if (def) {
+          enDef = def;
+          break;
+        }
+      }
+
+      const toTranslate = enDef || word;
+      let mlText = "";
+      const trData = await fetchJsonWithTimeout(
+        `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ml&dt=t&q=${encodeURIComponent(toTranslate)}`,
+        3000
+      );
+      if (trData && Array.isArray(trData[0])) {
+        mlText = trData[0].map((seg) => (seg && seg[0] ? seg[0] : "")).join("").trim();
+      }
+
+      if (enDef || mlText) {
+        const syllables = D.splitIntoSyllables(word);
+        state.customCache[word] = {
+          syllables,
+          en: enDef || `English word (${syllables.join(" · ")}). Tap Listen to hear it spoken clearly.`,
+          ml: mlText || `${syllables.length} അക്ഷരഖണ്ഡങ്ങളുള്ള വാക്ക് (${syllables.join("-")}).`
+        };
+        saveState();
+      }
+      pendingLookups.delete(word);
+      return D.getWordInfo(word, state.customCache);
+    })();
+
+    pendingLookups.set(word, task);
+    return task;
+  }
+
   function renderHighlightedPassage(text, flaggedWords) {
     const flaggedSet = new Set(flaggedWords.map((w) => w.word));
     const container = $("highlightedPassagePreview");
     container.innerHTML = "";
 
-    const parts = text.split(/([A-Za-z]+)/);
+    const parts = text.split(/([A-Za-z]+(?:['\u2019][A-Za-z]+)?)/);
     parts.forEach((part) => {
-      if (/^[A-Za-z]+$/.test(part)) {
+      if (/^[A-Za-z]+(?:['\u2019][A-Za-z]+)?$/.test(part)) {
         const norm = D.normalizeWord(part);
         if (flaggedSet.has(norm)) {
           const mark = document.createElement("mark");
@@ -643,6 +723,17 @@
         "No tricky words flagged in this passage! You can jump straight into reading.";
       return;
     }
+
+    // Prefetch meanings & Malayalam translations for any non-dictionary words
+    warmupWords.forEach((w) => {
+      fetchWordMeaningOnline(w.word).then((updatedInfo) => {
+        const active = warmupWords[warmupIndex];
+        if (currentStep === "warmup" && active && active.word === w.word && !updatedInfo.isFallback) {
+          $("warmupEnglishMeaning").textContent = updatedInfo.en;
+          $("warmupMalayalamMeaning").textContent = updatedInfo.ml;
+        }
+      });
+    });
 
     $("warmupCarouselCard").hidden = false;
     $("warmupCompleteCard").hidden = true;
@@ -686,6 +777,16 @@
     $("warmupMalayalamMeaning").textContent = info.ml;
     resetPronunciationFeedback($("warmupPronFeedback"), $("warmupCheckPronBtn"));
     updateVoiceHint();
+
+    if (info.isFallback) {
+      fetchWordMeaningOnline(item.word).then((updatedInfo) => {
+        const active = warmupWords[warmupIndex];
+        if (currentStep === "warmup" && active && active.word === item.word && !updatedInfo.isFallback) {
+          $("warmupEnglishMeaning").textContent = updatedInfo.en;
+          $("warmupMalayalamMeaning").textContent = updatedInfo.ml;
+        }
+      });
+    }
   }
 
   function advanceWarmup(markedTricky) {
@@ -777,16 +878,22 @@
     container.innerHTML = "";
     wordCharSpans = [];
 
-    const paragraphs = text.split(/\n+/);
+    const segments = text.split(/(\r?\n+)/);
     let charOffset = 0;
 
-    paragraphs.forEach((para, pIdx) => {
-      const pEl = document.createElement("p");
-      pEl.style.margin = pIdx === 0 ? "0 0 1em 0" : "0 0 1em 0";
+    segments.forEach((seg) => {
+      if (/^\r?\n+$/.test(seg)) {
+        charOffset += seg.length;
+        return;
+      }
+      if (!seg) return;
 
-      const parts = para.split(/([A-Za-z]+)/);
+      const pEl = document.createElement("p");
+      pEl.style.margin = "0 0 1em 0";
+
+      const parts = seg.split(/([A-Za-z]+(?:['\u2019][A-Za-z]+)?)/);
       parts.forEach((part) => {
-        if (/^[A-Za-z]+$/.test(part)) {
+        if (/^[A-Za-z]+(?:['\u2019][A-Za-z]+)?$/.test(part)) {
           const norm = D.normalizeWord(part);
           const btn = document.createElement("button");
           btn.type = "button";
@@ -815,7 +922,6 @@
       });
 
       container.appendChild(pEl);
-      charOffset += 1; // newline
     });
 
     applyReadingSettings();
@@ -849,6 +955,15 @@
 
     $("sheetEnglishMeaning").textContent = info.en;
     $("sheetMalayalamMeaning").textContent = info.ml;
+
+    if (info.isFallback) {
+      fetchWordMeaningOnline(word).then((updatedInfo) => {
+        if (activeSheetWord === word && !updatedInfo.isFallback) {
+          $("sheetEnglishMeaning").textContent = updatedInfo.en;
+          $("sheetMalayalamMeaning").textContent = updatedInfo.ml;
+        }
+      });
+    }
 
     resetPronunciationFeedback($("sheetPronFeedback"), $("sheetCheckPronBtn"));
     updateSheetSaveButton();
@@ -1403,7 +1518,9 @@
       renderPatternsView();
     } else {
       syncDifficultyButtons();
-      if (!gameCards.length) {
+      const totalPairs = gameCards.length / 2;
+      const inProgress = gameCards.length > 0 && matchedWordsSet.size > 0 && matchedWordsSet.size < totalPairs;
+      if (!inProgress) {
         startRecallGame();
       }
     }
@@ -1633,6 +1750,22 @@
     });
 
     gameCards = shuffleArray(cards);
+    chosenWords.forEach((word) => {
+      const info = D.getWordInfo(word, state.customCache);
+      if (info.isFallback) {
+        fetchWordMeaningOnline(word).then((updatedInfo) => {
+          if (updatedInfo.isFallback) return;
+          const mCard = gameCards.find((c) => c.kind === "meaning" && c.word === word);
+          if (mCard) {
+            mCard.label = updatedInfo.ml;
+            mCard.sub = updatedInfo.en;
+            if (currentStep === "practice" && !$("panelGame").hidden) {
+              renderGameBoard();
+            }
+          }
+        });
+      }
+    });
     $("gameProgressText").textContent = `0 / ${pairCount} pairs matched`;
     $("gameFeedbackText").textContent = "Pick a word card, then match its Malayalam & English meaning.";
     renderGameBoard();

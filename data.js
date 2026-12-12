@@ -430,10 +430,28 @@
     return profile;
   }
 
+  const COMMON_EASY_WORDS = new Set([
+    "about", "above", "after", "again", "along", "also", "among", "around",
+    "because", "before", "being", "below", "between", "could", "doing",
+    "down", "during", "every", "first", "found", "from", "going", "great",
+    "having", "here", "into", "just", "know", "large", "later", "like",
+    "little", "made", "make", "many", "more", "most", "much", "must",
+    "never", "only", "other", "over", "people", "place", "right", "said",
+    "same", "should", "since", "small", "some", "still", "such", "take",
+    "than", "that", "their", "them", "then", "there", "these", "they",
+    "thing", "think", "this", "those", "three", "through", "time", "today",
+    "under", "until", "very", "want", "water", "well", "were", "what",
+    "when", "where", "which", "while", "with", "woman", "women", "words",
+    "work", "world", "would", "write", "years", "young", "your"
+  ]);
+
   function normalizeWord(raw) {
-    return String(raw || "")
+    let w = String(raw || "")
       .toLowerCase()
+      .replace(/[\u2018\u2019]/g, "'")
       .replace(/^[^a-z]+|[^a-z]+$/g, "");
+    if (w.endsWith("'s")) w = w.slice(0, -2);
+    return w.replace(/[^a-z]/g, "");
   }
 
   function splitIntoSyllables(rawWord) {
@@ -462,7 +480,14 @@
       const isVowel = VOWELS.includes(ch);
       const nextIsVowel = next ? VOWELS.includes(next) : false;
 
-      if (isVowel && next && !nextIsVowel && next2 && VOWELS.includes(next2) && current.length >= 2) {
+      if (
+        isVowel &&
+        next &&
+        !nextIsVowel &&
+        next2 &&
+        VOWELS.includes(next2) &&
+        (current.length >= 2 || (syllables.length === 0 && i === 0))
+      ) {
         syllables.push(current);
         current = "";
         continue;
@@ -602,7 +627,7 @@
   }
 
   function analyzeTextForWarmup(text, profile) {
-    const tokens = String(text || "").match(/[A-Za-z]+/g) || [];
+    const tokens = String(text || "").match(/[A-Za-z]+(?:['\u2019][A-Za-z]+)?/g) || [];
     const seen = new Set();
     const candidates = [];
 
@@ -618,6 +643,9 @@
         profile.words[word] &&
         profile.words[word].masteryCount >= 3 &&
         !profile.words[word].stillTricky;
+
+      const isCommonEasy = COMMON_EASY_WORDS.has(word) && scored.taps === 0 && !scored.stillTricky;
+      if (isCommonEasy) continue;
 
       const qualifies =
         scored.stillTricky ||
@@ -673,8 +701,9 @@
     return {
       word,
       syllables,
+      isFallback: true,
       en: `A ${syllables.length}-syllable English word (${syllables.join(" · ")}). Tap Listen to hear it spoken clearly.`,
-      ml: `"${word}" എന്ന ഇംഗ്ലീഷ് വാക്ക് (${syllables.join("-")}). ശരിയായ ഉച്ചാരണം കേൾക്കാൻ Listen അമർത്തുക.`,
+      ml: `${syllables.length} അക്ഷരഖണ്ഡങ്ങളുള്ള ഇംഗ്ലീഷ് വാക്ക് (${syllables.join("-")}). ഉച്ചാരണം കേൾക്കാൻ Listen അമർത്തുക.`,
       patterns
     };
   }
