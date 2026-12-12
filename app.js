@@ -32,6 +32,9 @@
   let ocrJobCounter = 0;
   let activeRecognition = null;
   let activePronResetFn = null;
+  let activeMediaRecorder = null;
+  let activeMediaStream = null;
+  let activeVoicePlaybackUrl = null;
 
   // Recall game state
   let gameDifficulty = "easy";
@@ -967,7 +970,23 @@
     }
   }
 
+  function stopMediaRecording() {
+    if (activeMediaRecorder && activeMediaRecorder.state !== "inactive") {
+      try {
+        activeMediaRecorder.stop();
+      } catch (_) {}
+    }
+    activeMediaRecorder = null;
+    if (activeMediaStream) {
+      try {
+        activeMediaStream.getTracks().forEach((t) => t.stop());
+      } catch (_) {}
+      activeMediaStream = null;
+    }
+  }
+
   function stopPronunciationCheck() {
+    stopMediaRecording();
     if (activeRecognition) {
       try {
         activeRecognition.onresult = null;
@@ -983,14 +1002,14 @@
     }
   }
 
-  function showPronunciationFallback(word, feedbackEl, reasonMsg) {
+  function showPronunciationFallback(word, feedbackEl, reasonMsg, allowLocalRecord) {
     const info = D.getWordInfo(word, state.customCache);
     feedbackEl.hidden = false;
     feedbackEl.className = "pron-feedback is-close";
     feedbackEl.innerHTML = "";
 
     const p = document.createElement("div");
-    p.textContent = `${reasonMsg} Follow the syllables: ${info.syllables.join(" · ")}`;
+    p.textContent = `${reasonMsg} Syllables: ${info.syllables.join(" · ")}`;
     feedbackEl.appendChild(p);
 
     const actions = document.createElement("div");
@@ -999,8 +1018,18 @@
     const hearBtn = document.createElement("button");
     hearBtn.type = "button";
     hearBtn.className = "btn btn-listen btn-sm";
-    hearBtn.textContent = "🔊 Hear syllables";
-    hearBtn.addEventListener("click", () => speakText(word, 0.65));
+    hearBtn.textContent = "🔊 Hear coach";
+    hearBtn.addEventListener("click", () => speakText(word, 0.7));
+    actions.appendChild(hearBtn);
+
+    if (allowLocalRecord && navigator.mediaDevices && navigator.mediaDevices.getUserMedia && typeof MediaRecorder !== "undefined") {
+      const recBtn = document.createElement("button");
+      recBtn.type = "button";
+      recBtn.className = "btn btn-outline btn-sm";
+      recBtn.textContent = "🎙 Record & compare";
+      recBtn.addEventListener("click", () => startRecordAndCompare(word, feedbackEl));
+      actions.appendChild(recBtn);
+    }
 
     const selfOkBtn = document.createElement("button");
     selfOkBtn.type = "button";
@@ -1010,10 +1039,100 @@
       feedbackEl.className = "pron-feedback is-good";
       feedbackEl.innerHTML = `<div>✓ Nice practice! Saying "${word}" slowly out loud builds memory.</div>`;
     });
-
-    actions.appendChild(hearBtn);
     actions.appendChild(selfOkBtn);
+
     feedbackEl.appendChild(actions);
+  }
+
+  async function startRecordAndCompare(word, feedbackEl) {
+    stopPronunciationCheck();
+    feedbackEl.hidden = false;
+    feedbackEl.className = "pron-feedback";
+    feedbackEl.textContent = `Requesting microphone to record "${word}"…`;
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      activeMediaStream = stream;
+      const chunks = [];
+      const recorder = new MediaRecorder(stream);
+      activeMediaRecorder = recorder;
+
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunks.push(e.data);
+      };
+
+      recorder.onstop = () => {
+        if (activeMediaStream) {
+          activeMediaStream.getTracks().forEach((t) => t.stop());
+          activeMediaStream = null;
+        }
+        if (!chunks.length) {
+          showPronunciationFallback(word, feedbackEl, "No audio captured.", false);
+          return;
+        }
+        if (activeVoicePlaybackUrl) URL.revokeObjectURL(activeVoicePlaybackUrl);
+        const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+        activeVoicePlaybackUrl = URL.createObjectURL(blob);
+
+        feedbackEl.className = "pron-feedback is-good";
+        feedbackEl.innerHTML = `<div>Recorded! Compare your voice saying "${word}" with the coach:</div>`;
+
+        const row = document.createElement("div");
+        row.className = "pron-feedback-actions";
+
+        const playMineBtn = document.createElement("button");
+        playMineBtn.type = "button";
+        playMineBtn.className = "btn btn-outline btn-sm";
+        playMineBtn.textContent = "▶ Play my voice";
+        playMineBtn.addEventListener("click", () => {
+          const audio = new Audio(activeVoicePlaybackUrl);
+          audio.play().catch(() => {});
+        });
+
+        const hearCoachBtn = document.createElement("button");
+        hearCoachBtn.type = "button";
+        hearCoachBtn.className = "btn btn-listen btn-sm";
+        hearCoachBtn.textContent = "🔊 Hear coach";
+        hearCoachBtn.addEventListener("click", () => speakText(word, 0.72));
+
+        const redoBtn = document.createElement("button");
+        redoBtn.type = "button";
+        redoBtn.className = "btn btn-outline btn-sm";
+        redoBtn.textContent = "🎙 Record again";
+        redoBtn.addEventListener("click", () => startRecordAndCompare(word, feedbackEl));
+
+        row.appendChild(playMineBtn);
+        row.appendChild(hearCoachBtn);
+        row.appendChild(redoBtn);
+        feedbackEl.appendChild(row);
+      };
+
+      feedbackEl.innerHTML = "";
+      const msg = document.createElement("div");
+      msg.textContent = `🎙 Recording "${word}"… speak now (auto-stops in 3s).`;
+      feedbackEl.appendChild(msg);
+
+      const stopBtn = document.createElement("button");
+      stopBtn.type = "button";
+      stopBtn.className = "btn btn-outline btn-sm";
+      stopBtn.textContent = "Stop recording";
+      stopBtn.addEventListener("click", () => stopMediaRecording());
+      feedbackEl.appendChild(stopBtn);
+
+      recorder.start();
+      setTimeout(() => {
+        if (activeMediaRecorder === recorder && recorder.state === "recording") {
+          stopMediaRecording();
+        }
+      }, 3200);
+    } catch (_) {
+      showPronunciationFallback(
+        word,
+        feedbackEl,
+        "Microphone access is blocked in this browser window. Open DyScom in Chrome/Edge and allow mic access.",
+        false
+      );
+    }
   }
 
   function startPronunciationCheck(word, btnEl, feedbackEl) {
@@ -1038,124 +1157,151 @@
       showPronunciationFallback(
         word,
         feedbackEl,
-        "Live mic check works best in Chrome or Edge."
+        "Auto speech recognition isn't available in this browser (works in Google Chrome / Edge).",
+        true
       );
       return;
     }
 
-    const recognition = new SpeechRec();
-    recognition.lang = "en-IN";
-    recognition.interimResults = true;
-    recognition.maxAlternatives = 5;
-    recognition.continuous = false;
+    let triedFallbackLang = false;
 
-    let finalTranscripts = [];
-    let gotResult = false;
+    function launchRecognition(langCode) {
+      const recognition = new SpeechRec();
+      recognition.lang = langCode;
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 5;
+      recognition.continuous = false;
 
-    btnEl.classList.add("is-listening");
-    btnEl.innerHTML = '<span aria-hidden="true">🎙</span> Listening… (Tap to stop)';
-    feedbackEl.hidden = false;
-    feedbackEl.className = "pron-feedback";
-    feedbackEl.textContent = `Say "${word}" clearly into your microphone…`;
+      let finalTranscripts = [];
+      let gotResult = false;
 
-    activeRecognition = recognition;
-    activePronResetFn = () => {
-      btnEl.classList.remove("is-listening");
-      btnEl.innerHTML = '<span aria-hidden="true">🎤</span> Say &amp; Check';
-    };
-
-    recognition.onresult = (event) => {
-      const latest = event.results[event.results.length - 1];
-      if (!latest) return;
-      const alts = [];
-      for (let i = 0; i < latest.length; i++) {
-        alts.push(latest[i].transcript);
-      }
-      if (!latest.isFinal) {
-        feedbackEl.textContent = `Hearing: "${alts[0] || "..."}"`;
-        return;
-      }
-      gotResult = true;
-      finalTranscripts = alts;
-    };
-
-    recognition.onerror = (event) => {
-      const err = event && event.error;
-      stopPronunciationCheck();
-      if (err === "not-allowed" || err === "service-not-allowed") {
-        showPronunciationFallback(word, feedbackEl, "Microphone access was blocked.");
-      } else if (err === "no-speech") {
-        showPronunciationFallback(word, feedbackEl, "Didn't catch any voice.");
-      } else {
-        showPronunciationFallback(word, feedbackEl, "Voice check couldn't connect right now.");
-      }
-    };
-
-    recognition.onend = () => {
-      const hadResult = gotResult;
-      const captured = finalTranscripts.slice();
-      if (activeRecognition === recognition) {
-        activeRecognition = null;
-      }
-      if (activePronResetFn) {
-        activePronResetFn();
-        activePronResetFn = null;
-      }
-      if (!hadResult || !captured.length) {
-        if (feedbackEl.textContent.startsWith("Say ") || feedbackEl.textContent.startsWith("Hearing:")) {
-          showPronunciationFallback(word, feedbackEl, "No speech detected.");
-        }
-        return;
-      }
-
-      const outcome = evaluatePronunciation(word, captured);
-      const info = D.getWordInfo(word, state.customCache);
+      btnEl.classList.add("is-listening");
+      btnEl.innerHTML = '<span aria-hidden="true">🎙</span> Listening… (Tap to stop)';
       feedbackEl.hidden = false;
-      feedbackEl.innerHTML = "";
+      feedbackEl.className = "pron-feedback";
+      feedbackEl.textContent = `Say "${word}" clearly into your microphone…`;
 
-      const msgDiv = document.createElement("div");
-      if (outcome.status === "good") {
-        feedbackEl.className = "pron-feedback is-good";
-        msgDiv.textContent = `✓ Great pronunciation! You said "${outcome.heard}" — matched "${word}".`;
-        feedbackEl.appendChild(msgDiv);
-      } else if (outcome.status === "close") {
-        feedbackEl.className = "pron-feedback is-close";
-        msgDiv.textContent = `Almost there! I heard "${outcome.heard}". Try each syllable slowly: ${info.syllables.join(" · ")}`;
-        feedbackEl.appendChild(msgDiv);
-      } else {
-        feedbackEl.className = "pron-feedback is-retry";
-        msgDiv.textContent = `I heard "${outcome.heard}". Listen once more to "${word}", then try again!`;
-        feedbackEl.appendChild(msgDiv);
+      activeRecognition = recognition;
+      activePronResetFn = () => {
+        btnEl.classList.remove("is-listening");
+        btnEl.innerHTML = '<span aria-hidden="true">🎤</span> Say &amp; Check';
+      };
+
+      recognition.onresult = (event) => {
+        const latest = event.results[event.results.length - 1];
+        if (!latest) return;
+        const alts = [];
+        for (let i = 0; i < latest.length; i++) {
+          alts.push(latest[i].transcript);
+        }
+        if (!latest.isFinal) {
+          feedbackEl.textContent = `Hearing: "${alts[0] || "..."}"`;
+          return;
+        }
+        gotResult = true;
+        finalTranscripts = alts;
+      };
+
+      recognition.onerror = (event) => {
+        const err = event && event.error;
+        if (err === "language-not-supported" && !triedFallbackLang) {
+          triedFallbackLang = true;
+          stopPronunciationCheck();
+          launchRecognition("en-US");
+          return;
+        }
+        stopPronunciationCheck();
+        if (err === "not-allowed") {
+          showPronunciationFallback(
+            word,
+            feedbackEl,
+            "Microphone permission is blocked. Allow mic access in your browser bar (or open in Chrome).",
+            false
+          );
+        } else if (err === "service-not-allowed" || err === "network") {
+          showPronunciationFallback(
+            word,
+            feedbackEl,
+            "Cloud speech check isn't supported in this embedded browser — open the URL in Chrome/Edge for live scoring, or Record & Compare below.",
+            true
+          );
+        } else if (err === "audio-capture") {
+          showPronunciationFallback(word, feedbackEl, "No microphone detected on this device.", false);
+        } else if (err === "no-speech") {
+          showPronunciationFallback(word, feedbackEl, "Didn't catch any voice — try speaking closer to the mic.", true);
+        } else {
+          showPronunciationFallback(word, feedbackEl, `Voice check unavailable (${err || "error"}). Open in Chrome for live scoring.`, true);
+        }
+      };
+
+      recognition.onend = () => {
+        const hadResult = gotResult;
+        const captured = finalTranscripts.slice();
+        if (activeRecognition === recognition) {
+          activeRecognition = null;
+        }
+        if (activePronResetFn) {
+          activePronResetFn();
+          activePronResetFn = null;
+        }
+        if (!hadResult || !captured.length) {
+          if (feedbackEl.textContent.startsWith("Say ") || feedbackEl.textContent.startsWith("Hearing:")) {
+            showPronunciationFallback(word, feedbackEl, "No speech detected.", true);
+          }
+          return;
+        }
+
+        const outcome = evaluatePronunciation(word, captured);
+        const info = D.getWordInfo(word, state.customCache);
+        feedbackEl.hidden = false;
+        feedbackEl.innerHTML = "";
+
+        const msgDiv = document.createElement("div");
+        if (outcome.status === "good") {
+          feedbackEl.className = "pron-feedback is-good";
+          msgDiv.textContent = `✓ Great pronunciation! You said "${outcome.heard}" — matched "${word}".`;
+          feedbackEl.appendChild(msgDiv);
+        } else if (outcome.status === "close") {
+          feedbackEl.className = "pron-feedback is-close";
+          msgDiv.textContent = `Almost there! I heard "${outcome.heard}". Try each syllable slowly: ${info.syllables.join(" · ")}`;
+          feedbackEl.appendChild(msgDiv);
+        } else {
+          feedbackEl.className = "pron-feedback is-retry";
+          msgDiv.textContent = `I heard "${outcome.heard}". Listen once more to "${word}", then try again!`;
+          feedbackEl.appendChild(msgDiv);
+        }
+
+        if (outcome.status !== "good") {
+          const actions = document.createElement("div");
+          actions.className = "pron-feedback-actions";
+
+          const hearBtn = document.createElement("button");
+          hearBtn.type = "button";
+          hearBtn.className = "btn btn-listen btn-sm";
+          hearBtn.textContent = "🔊 Hear again";
+          hearBtn.addEventListener("click", () => speakText(word, 0.7));
+
+          const retryBtn = document.createElement("button");
+          retryBtn.type = "button";
+          retryBtn.className = "btn btn-outline btn-sm";
+          retryBtn.textContent = "🎤 Try again";
+          retryBtn.addEventListener("click", () => startPronunciationCheck(word, btnEl, feedbackEl));
+
+          actions.appendChild(hearBtn);
+          actions.appendChild(retryBtn);
+          feedbackEl.appendChild(actions);
+        }
+      };
+
+      try {
+        recognition.start();
+      } catch (_) {
+        stopPronunciationCheck();
+        showPronunciationFallback(word, feedbackEl, "Could not start microphone.", true);
       }
-
-      if (outcome.status !== "good") {
-        const actions = document.createElement("div");
-        actions.className = "pron-feedback-actions";
-
-        const hearBtn = document.createElement("button");
-        hearBtn.type = "button";
-        hearBtn.className = "btn btn-listen btn-sm";
-        hearBtn.textContent = "🔊 Hear again";
-        hearBtn.addEventListener("click", () => speakText(word, 0.7));
-
-        const retryBtn = document.createElement("button");
-        retryBtn.type = "button";
-        retryBtn.className = "btn btn-outline btn-sm";
-        retryBtn.textContent = "🎤 Try again";
-        retryBtn.addEventListener("click", () => startPronunciationCheck(word, btnEl, feedbackEl));
-
-        actions.appendChild(hearBtn);
-        actions.appendChild(retryBtn);
-        feedbackEl.appendChild(actions);
-      }
-    };
-
-    try {
-      recognition.start();
-    } catch (_) {
-      stopPronunciationCheck();
-      showPronunciationFallback(word, feedbackEl, "Could not start microphone.");
     }
+
+    launchRecognition("en-IN");
   }
 
   // ==================== READ ALOUD ====================
