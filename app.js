@@ -648,6 +648,8 @@
   }
 
   const pendingLookups = new Map();
+  // Words that had no definition anywhere — don't hammer the APIs on every render.
+  const lookupFailures = new Set();
 
   async function fetchJsonWithTimeout(url, timeoutMs) {
     const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
@@ -663,9 +665,105 @@
     }
   }
 
+  // Dictionary definitions arrive as HTML or long multi-clause text.
+  // Keep one clean, readable sentence so the card stays calm for a struggling reader.
+  function cleanDefinition(raw) {
+    let text = String(raw || "");
+    if (text.indexOf("<") !== -1) {
+      const tmp = document.createElement("div");
+      tmp.innerHTML = text;
+      tmp.querySelectorAll("style, script").forEach((el) => el.remove());
+      text = tmp.textContent || "";
+    }
+    text = text
+      // Wiktionary sometimes appends a template's stylesheet as plain text
+      .replace(/\.mw-parser-output[\s\S]*$/, " ")
+      .replace(/\[[^\]]*\]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!text) return "";
+
+    const firstSentence = text.match(/^(.{18,150}?[.!?])(\s|$)/);
+    text = firstSentence ? firstSentence[1] : text;
+    if (text.length > 160) {
+      text = text.slice(0, 157).replace(/[\s,;:.-]+\S*$/, "") + "…";
+    }
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  }
+
+  // "Third-person singular simple present indicative of depend" tells a student nothing.
+  // Treat those as a last resort and prefer the base word's real definition instead.
+  const INFLECTION_GLOSS = /^(third[- ]person|plural of|plural form|past tense|past participle|present participle|simple past|gerund|comparative|superlative|alternative (form|spelling)|misspelling|obsolete|archaic|nonstandard|eye dialect|form of|inflection|(plural|past|present) form)/i;
+
+  function describeDefinition(raw) {
+    const def = cleanDefinition(raw);
+    if (!def) return null;
+    return { def, isInflection: INFLECTION_GLOSS.test(def) };
+  }
+
+  async function lookupDictionaryApi(word) {
+    const data = await fetchJsonWithTimeout(
+      `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`,
+      3000
+    );
+    const meaning = data && data[0] && data[0].meanings && data[0].meanings[0];
+    const def = meaning && meaning.definitions && meaning.definitions[0] && meaning.definitions[0].definition;
+    return describeDefinition(def);
+  }
+
+  async function lookupWiktionary(word) {
+    const data = await fetchJsonWithTimeout(
+      `https://en.wiktionary.org/api/rest_v1/page/definition/${encodeURIComponent(word)}`,
+      3500
+    );
+    if (!data || !Array.isArray(data.en)) return null;
+    let firstGloss = null;
+    for (const entry of data.en) {
+      const defs = entry && entry.definitions;
+      if (!defs || !defs.length) continue;
+      for (const item of defs) {
+        const described = describeDefinition(item && item.definition);
+        if (!described || described.def.length <= 3) continue;
+        if (!described.isInflection) return described;
+        if (!firstGloss) firstGloss = described;
+      }
+    }
+    return firstGloss;
+  }
+
+  function buildLookupCandidates(word) {
+    const candidates = [word];
+    if (word.endsWith("ies") && word.length > 4) candidates.push(word.slice(0, -3) + "y");
+    else if (word.endsWith("es") && word.length > 4) candidates.push(word.slice(0, -2));
+    else if (word.endsWith("s") && word.length > 3) candidates.push(word.slice(0, -1));
+    if (word.endsWith("ed") && word.length > 4) {
+      candidates.push(word.slice(0, -2));
+      candidates.push(word.slice(0, -1));
+    }
+    if (word.endsWith("ing") && word.length > 5) {
+      candidates.push(word.slice(0, -3));
+      candidates.push(word.slice(0, -3) + "e");
+    }
+    return candidates;
+  }
+
+  async function translateToMalayalam(text) {
+    const trData = await fetchJsonWithTimeout(
+      `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ml&dt=t&q=${encodeURIComponent(text)}`,
+      3000
+    );
+    if (!trData || !Array.isArray(trData[0])) return "";
+    const joined = trData[0].map((seg) => (seg && seg[0] ? seg[0] : "")).join("").trim();
+    if (joined.length <= 220) return joined;
+    return joined.slice(0, 217).replace(/\s+\S*$/, "") + "…";
+  }
+
   function fetchWordMeaningOnline(rawWord) {
     const word = D.normalizeWord(rawWord);
     if (!word || D.WORD_DICTIONARY[word] || (state.customCache && state.customCache[word])) {
+      return Promise.resolve(D.getWordInfo(word, state.customCache));
+    }
+    if (lookupFailures.has(word)) {
       return Promise.resolve(D.getWordInfo(word, state.customCache));
     }
     if (pendingLookups.has(word)) {
@@ -674,50 +772,52 @@
 
     const task = (async () => {
       let enDef = "";
-      // Try exact word, then simple stem if plural/past/gerund
-      const candidates = [word];
-      if (word.endsWith("ies") && word.length > 4) candidates.push(word.slice(0, -3) + "y");
-      else if (word.endsWith("es") && word.length > 4) candidates.push(word.slice(0, -2));
-      else if (word.endsWith("s") && word.length > 3) candidates.push(word.slice(0, -1));
-      if (word.endsWith("ed") && word.length > 4) {
-        candidates.push(word.slice(0, -2));
-        candidates.push(word.slice(0, -1));
-      }
-      if (word.endsWith("ing") && word.length > 5) {
-        candidates.push(word.slice(0, -3));
-        candidates.push(word.slice(0, -3) + "e");
+      let inflectionDef = "";
+      const candidates = buildLookupCandidates(word);
+
+      // 1) dictionaryapi.dev — short, simple definitions
+      for (const cand of candidates) {
+        const found = await lookupDictionaryApi(cand);
+        if (!found) continue;
+        if (!found.isInflection) {
+          enDef = found.def;
+          break;
+        }
+        if (!inflectionDef) inflectionDef = found.def;
       }
 
-      for (const cand of candidates) {
-        const data = await fetchJsonWithTimeout(
-          `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(cand)}`,
-          3000
-        );
-        const def = data && data[0] && data[0].meanings && data[0].meanings[0] && data[0].meanings[0].definitions && data[0].meanings[0].definitions[0] && data[0].meanings[0].definitions[0].definition;
-        if (def) {
-          enDef = def;
-          break;
+      // 2) Wiktionary — covers inflections and uncommon textbook words
+      if (!enDef) {
+        for (const cand of candidates) {
+          const found = await lookupWiktionary(cand);
+          if (!found) continue;
+          if (!found.isInflection) {
+            enDef = found.def;
+            break;
+          }
+          if (!inflectionDef) inflectionDef = found.def;
         }
       }
 
-      const toTranslate = enDef || word;
-      let mlText = "";
-      const trData = await fetchJsonWithTimeout(
-        `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ml&dt=t&q=${encodeURIComponent(toTranslate)}`,
-        3000
-      );
-      if (trData && Array.isArray(trData[0])) {
-        mlText = trData[0].map((seg) => (seg && seg[0] ? seg[0] : "")).join("").trim();
-      }
+      // Nothing but a grammar gloss anywhere — still better than a placeholder
+      if (!enDef) enDef = inflectionDef;
+
+      // 3) Malayalam: translate the definition when we have one, else the word itself
+      let mlText = enDef ? await translateToMalayalam(enDef) : "";
+      if (!mlText) mlText = await translateToMalayalam(word);
 
       if (enDef || mlText) {
         const syllables = D.splitIntoSyllables(word);
         state.customCache[word] = {
           syllables,
-          en: enDef || `English word (${syllables.join(" · ")}). Tap Listen to hear it spoken clearly.`,
-          ml: mlText || `${syllables.length} അക്ഷരഖണ്ഡങ്ങളുള്ള വാക്ക് (${syllables.join("-")}).`
+          en:
+            enDef ||
+            `"${word}" has ${syllables.length} syllable${syllables.length === 1 ? "" : "s"} (${syllables.join(" · ")}). Tap Listen to hear it slowly.`,
+          ml: mlText || `${syllables.length} അക്ഷരഖണ്ഡങ്ങളുള്ള വാക്ക് (${syllables.join("-")}). ഉച്ചാരണം കേൾക്കാൻ Listen അമർത്തുക.`
         };
         saveState();
+      } else {
+        lookupFailures.add(word);
       }
       pendingLookups.delete(word);
       return D.getWordInfo(word, state.customCache);
