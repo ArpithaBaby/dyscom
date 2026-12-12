@@ -26,6 +26,12 @@
   let wordCharSpans = [];
   let fallbackHighlightTimer = null;
 
+  // OCR & Pronunciation state
+  let lastUploadedOcrFile = null;
+  let lastOcrPreviewUrl = null;
+  let activeRecognition = null;
+  let activePronResetFn = null;
+
   // Recall game state
   let gameDifficulty = "easy";
   let gameCards = [];
@@ -199,6 +205,7 @@
       stepName = "scan";
     }
 
+    stopPronunciationCheck();
     if (currentStep === "read" && stepName !== "read") {
       stopReadAloud();
     }
@@ -249,19 +256,165 @@
     $("wordCountBadge").textContent = `${count} word${count === 1 ? "" : "s"}`;
   }
 
-  async function handleOcrUpload(file) {
+  function cleanOcrText(raw) {
+    return String(raw || "")
+      .replace(/[\u2018\u2019]/g, "'")
+      .replace(/[\u201C\u201D]/g, '"')
+      .replace(/([A-Za-z])-\s*[\r\n]+\s*([A-Za-z])/g, "$1$2")
+      .replace(/[|~_`^]/g, " ")
+      .replace(/\r\n/g, "\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .replace(/([^\n])\n([^\n])/g, "$1 $2")
+      .replace(/[ \t]{2,}/g, " ")
+      .trim();
+  }
+
+  function preprocessImageForOcr(file, strongContrast) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const origW = img.naturalWidth || img.width;
+          const origH = img.naturalHeight || img.height;
+          if (!origW || !origH) {
+            URL.revokeObjectURL(url);
+            reject(new Error("Empty image"));
+            return;
+          }
+
+          let scale = 1;
+          if (origW < 1200) {
+            scale = Math.min(2.5, 1600 / origW);
+          } else if (origW > 2200) {
+            scale = 1800 / origW;
+          }
+
+          const targetW = Math.round(origW * scale);
+          const targetH = Math.round(origH * scale);
+          const pad = 24;
+
+          const canvas = document.createElement("canvas");
+          canvas.width = targetW + pad * 2;
+          canvas.height = targetH + pad * 2;
+          const ctx = canvas.getContext("2d", { willReadFrequently: true });
+
+          // White padding helps Tesseract detect edges cleanly
+          ctx.fillStyle = "#FFFFFF";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = "high";
+          ctx.drawImage(img, pad, pad, targetW, targetH);
+
+          const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const d = imgData.data;
+          const len = d.length;
+          const lum = new Uint8Array(len / 4);
+          let sum = 0;
+          let minL = 255;
+          let maxL = 0;
+
+          for (let i = 0, j = 0; i < len; i += 4, j++) {
+            const g = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+            lum[j] = g;
+            sum += g;
+            if (g < minL) minL = g;
+            if (g > maxL) maxL = g;
+          }
+
+          const mean = sum / lum.length;
+          const invert = mean < 115; // dark-mode screenshot -> invert to dark text on white
+          const span = Math.max(20, maxL - minL);
+          const threshold = strongContrast ? 148 : 0;
+
+          for (let i = 0, j = 0; i < len; i += 4, j++) {
+            let v = ((lum[j] - minL) * 255) / span;
+            if (invert) v = 255 - v;
+
+            if (strongContrast) {
+              // Soft-thresholded high-contrast binarization for shadowy camera photos
+              v = v < threshold ? Math.max(0, v * 0.45) : Math.min(255, 225 + (v - threshold) * 0.28);
+            } else {
+              // Gentle S-curve contrast boost
+              v = Math.max(0, Math.min(255, (v - 128) * 1.35 + 132));
+            }
+
+            d[i] = v;
+            d[i + 1] = v;
+            d[i + 2] = v;
+            d[i + 3] = 255;
+          }
+
+          ctx.putImageData(imgData, 0, 0);
+          URL.revokeObjectURL(url);
+          canvas.toBlob(
+            (blob) => {
+              if (blob) resolve(blob);
+              else resolve(file);
+            },
+            "image/png"
+          );
+        } catch (err) {
+          URL.revokeObjectURL(url);
+          reject(err);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error("Image decode failed"));
+      };
+      img.src = url;
+    });
+  }
+
+  async function runTesseract(imageSource, onProgress) {
+    if (typeof window.Tesseract.createWorker === "function") {
+      const worker = await window.Tesseract.createWorker("eng", 1, {
+        logger: onProgress
+      });
+      try {
+        await worker.setParameters({
+          preserve_interword_spaces: "1"
+        });
+        const res = await worker.recognize(imageSource);
+        return res;
+      } finally {
+        await worker.terminate();
+      }
+    }
+    return window.Tesseract.recognize(imageSource, "eng", { logger: onProgress });
+  }
+
+  async function handleOcrUpload(file, strongContrast) {
     if (!file) return;
+    lastUploadedOcrFile = file;
+
+    const previewRow = $("ocrPreviewRow");
+    const previewImg = $("ocrPreviewImg");
+    const previewName = $("ocrPreviewName");
+    const previewHint = $("ocrPreviewHint");
     const progressBox = $("ocrProgressBox");
     const errorBox = $("ocrErrorBox");
     const statusText = $("ocrStatusText");
     const percentText = $("ocrPercentText");
     const fill = $("ocrProgressFill");
 
+    if (lastOcrPreviewUrl) {
+      URL.revokeObjectURL(lastOcrPreviewUrl);
+    }
+    lastOcrPreviewUrl = URL.createObjectURL(file);
+    previewImg.src = lastOcrPreviewUrl;
+    previewName.textContent = file.name || "Uploaded image";
+    previewHint.textContent = strongContrast
+      ? "High-contrast scan mode applied"
+      : "Auto-enhanced for clearer word scanning";
+    previewRow.hidden = false;
+
     errorBox.hidden = true;
     progressBox.hidden = false;
-    statusText.textContent = "Preparing OCR reader…";
-    percentText.textContent = "0%";
-    fill.style.width = "0%";
+    statusText.textContent = "Enhancing image for OCR…";
+    percentText.textContent = "5%";
+    fill.style.width = "5%";
 
     if (!window.Tesseract) {
       progressBox.hidden = true;
@@ -272,29 +425,34 @@
     }
 
     try {
-      const result = await window.Tesseract.recognize(file, "eng", {
-        logger: (m) => {
-          if (m.status) {
-            statusText.textContent = m.status.charAt(0).toUpperCase() + m.status.slice(1) + "…";
-          }
-          if (typeof m.progress === "number") {
-            const pct = Math.round(m.progress * 100);
-            percentText.textContent = `${pct}%`;
-            fill.style.width = `${pct}%`;
-          }
-        }
-      });
+      let processedBlob = file;
+      try {
+        processedBlob = await preprocessImageForOcr(file, Boolean(strongContrast));
+      } catch (_) {
+        processedBlob = file;
+      }
 
-      const extracted = (result && result.data && result.data.text ? result.data.text : "")
-        .replace(/\n{3,}/g, "\n\n")
-        .trim();
+      const onProgress = (m) => {
+        if (m && m.status) {
+          statusText.textContent = m.status.charAt(0).toUpperCase() + m.status.slice(1) + "…";
+        }
+        if (m && typeof m.progress === "number") {
+          const pct = Math.max(8, Math.round(m.progress * 100));
+          percentText.textContent = `${pct}%`;
+          fill.style.width = `${pct}%`;
+        }
+      };
+
+      const result = await runTesseract(processedBlob, onProgress);
+      const rawText = result && result.data && result.data.text ? result.data.text : "";
+      const extracted = cleanOcrText(rawText);
 
       progressBox.hidden = true;
 
       if (!extracted) {
         errorBox.hidden = false;
         errorBox.textContent =
-          "No readable English text found in that image. Try a clearer photo, paste text, or use Demo Text.";
+          "No readable English text found. Try 'Boost Contrast & Re-scan', upload a sharper photo, or paste text below.";
         return;
       }
 
@@ -302,12 +460,14 @@
       state.currentText = extracted;
       saveState();
       updateWordCountBadge();
-      showToast("Text extracted! Review it below, then click Start Reading Prep.");
+      showToast("Text scanned! Review or edit below, then tap Start Reading Prep.");
     } catch (_) {
       progressBox.hidden = true;
       errorBox.hidden = false;
       errorBox.textContent =
-        "Could not read text from this image. Please paste your text below or tap 'Try Demo Text'.";
+        "Could not read text from this image. Try 'Boost Contrast & Re-scan' or paste your text below.";
+    } finally {
+      $("ocrFileInput").value = "";
     }
   }
 
@@ -413,6 +573,7 @@
     renderSyllablesInto($("warmupSyllables"), info.syllables);
     $("warmupEnglishMeaning").textContent = info.en;
     $("warmupMalayalamMeaning").textContent = info.ml;
+    resetPronunciationFeedback($("warmupPronFeedback"), $("warmupCheckPronBtn"));
     updateVoiceHint();
   }
 
@@ -578,6 +739,7 @@
     $("sheetEnglishMeaning").textContent = info.en;
     $("sheetMalayalamMeaning").textContent = info.ml;
 
+    resetPronunciationFeedback($("sheetPronFeedback"), $("sheetCheckPronBtn"));
     updateSheetSaveButton();
     $("wordSheetBackdrop").hidden = false;
     $("wordBottomSheet").hidden = false;
@@ -598,9 +760,294 @@
   }
 
   function closeWordSheet() {
+    stopPronunciationCheck();
     $("wordSheetBackdrop").hidden = true;
     $("wordBottomSheet").hidden = true;
     activeSheetWord = null;
+  }
+
+  // ==================== SAY & CHECK PRONUNCIATION ====================
+  function levenshtein(a, b) {
+    const m = a.length;
+    const n = b.length;
+    if (!m) return n;
+    if (!n) return m;
+    const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+    for (let i = 0; i <= m; i++) dp[i][0] = i;
+    for (let j = 0; j <= n; j++) dp[0][j] = j;
+    for (let i = 1; i <= m; i++) {
+      for (let j = 1; j <= n; j++) {
+        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+        dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+      }
+    }
+    return dp[m][n];
+  }
+
+  function phoneticNormalize(raw) {
+    return String(raw || "")
+      .toLowerCase()
+      .replace(/[^a-z]/g, "")
+      .replace(/tion/g, "shun")
+      .replace(/sion/g, "zhun")
+      .replace(/ph/g, "f")
+      .replace(/qu/g, "kw")
+      .replace(/^kn/, "n")
+      .replace(/^wr/, "r")
+      .replace(/gh$/g, "")
+      .replace(/gh/g, "g")
+      .replace(/c(?=[eiy])/g, "s")
+      .replace(/c/g, "k")
+      .replace(/x/g, "ks")
+      .replace(/(.)\1+/g, "$1");
+  }
+
+  function wordSimilarity(target, candidate) {
+    const t = D.normalizeWord(target);
+    const c = D.normalizeWord(candidate);
+    if (!t || !c) return 0;
+    if (t === c) return 1;
+
+    const rawDist = levenshtein(t, c);
+    const rawScore = 1 - rawDist / Math.max(t.length, c.length);
+
+    const pt = phoneticNormalize(t);
+    const pc = phoneticNormalize(c);
+    if (pt === pc) return 0.96;
+    const phonDist = levenshtein(pt, pc);
+    const phonScore = 1 - phonDist / Math.max(pt.length, pc.length, 1);
+
+    return Math.max(rawScore, phonScore);
+  }
+
+  function evaluatePronunciation(targetWord, transcripts) {
+    const candidates = [];
+    transcripts.forEach((line) => {
+      const cleaned = String(line || "").trim();
+      if (!cleaned) return;
+      const words = cleaned.split(/\s+/).filter(Boolean);
+      // Full joined phrase (handles "photo synthesis" -> "photosynthesis")
+      candidates.push({ text: cleaned, score: wordSimilarity(targetWord, words.join("")) });
+      // Individual tokens & adjacent pairs
+      for (let i = 0; i < words.length; i++) {
+        candidates.push({ text: words[i], score: wordSimilarity(targetWord, words[i]) });
+        if (i + 1 < words.length) {
+          candidates.push({
+            text: `${words[i]} ${words[i + 1]}`,
+            score: wordSimilarity(targetWord, words[i] + words[i + 1])
+          });
+        }
+      }
+    });
+
+    candidates.sort((a, b) => b.score - a.score);
+    const best = candidates[0] || { text: "", score: 0 };
+    const status = best.score >= 0.82 ? "good" : best.score >= 0.55 ? "close" : "retry";
+    return { status, heard: best.text, score: best.score };
+  }
+
+  function resetPronunciationFeedback(feedbackEl, btnEl) {
+    stopPronunciationCheck();
+    if (feedbackEl) {
+      feedbackEl.hidden = true;
+      feedbackEl.className = "pron-feedback";
+      feedbackEl.innerHTML = "";
+    }
+    if (btnEl) {
+      btnEl.classList.remove("is-listening");
+      btnEl.innerHTML = '<span aria-hidden="true">🎤</span> Say &amp; Check';
+    }
+  }
+
+  function stopPronunciationCheck() {
+    if (activeRecognition) {
+      try {
+        activeRecognition.onresult = null;
+        activeRecognition.onerror = null;
+        activeRecognition.onend = null;
+        activeRecognition.stop();
+      } catch (_) {}
+      activeRecognition = null;
+    }
+    if (activePronResetFn) {
+      activePronResetFn();
+      activePronResetFn = null;
+    }
+  }
+
+  function showPronunciationFallback(word, feedbackEl, reasonMsg) {
+    const info = D.getWordInfo(word, state.customCache);
+    feedbackEl.hidden = false;
+    feedbackEl.className = "pron-feedback is-close";
+    feedbackEl.innerHTML = "";
+
+    const p = document.createElement("div");
+    p.textContent = `${reasonMsg} Follow the syllables: ${info.syllables.join(" · ")}`;
+    feedbackEl.appendChild(p);
+
+    const actions = document.createElement("div");
+    actions.className = "pron-feedback-actions";
+
+    const hearBtn = document.createElement("button");
+    hearBtn.type = "button";
+    hearBtn.className = "btn btn-listen btn-sm";
+    hearBtn.textContent = "🔊 Hear syllables";
+    hearBtn.addEventListener("click", () => speakText(word, 0.65));
+
+    const selfOkBtn = document.createElement("button");
+    selfOkBtn.type = "button";
+    selfOkBtn.className = "btn btn-outline btn-sm";
+    selfOkBtn.textContent = "✓ I said it aloud";
+    selfOkBtn.addEventListener("click", () => {
+      feedbackEl.className = "pron-feedback is-good";
+      feedbackEl.innerHTML = `<div>✓ Nice practice! Saying "${word}" slowly out loud builds memory.</div>`;
+    });
+
+    actions.appendChild(hearBtn);
+    actions.appendChild(selfOkBtn);
+    feedbackEl.appendChild(actions);
+  }
+
+  function startPronunciationCheck(word, btnEl, feedbackEl) {
+    if (!word) return;
+
+    // Toggle stop if already listening on this button
+    if (btnEl.classList.contains("is-listening")) {
+      stopPronunciationCheck();
+      return;
+    }
+
+    stopPronunciationCheck();
+    stopReadAloud();
+    if ("speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch (_) {}
+    }
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      showPronunciationFallback(
+        word,
+        feedbackEl,
+        "Live mic check works best in Chrome or Edge."
+      );
+      return;
+    }
+
+    const recognition = new SpeechRec();
+    recognition.lang = "en-IN";
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 5;
+    recognition.continuous = false;
+
+    let finalTranscripts = [];
+    let gotResult = false;
+
+    btnEl.classList.add("is-listening");
+    btnEl.innerHTML = '<span aria-hidden="true">🎙</span> Listening… (Tap to stop)';
+    feedbackEl.hidden = false;
+    feedbackEl.className = "pron-feedback";
+    feedbackEl.textContent = `Say "${word}" clearly into your microphone…`;
+
+    activeRecognition = recognition;
+    activePronResetFn = () => {
+      btnEl.classList.remove("is-listening");
+      btnEl.innerHTML = '<span aria-hidden="true">🎤</span> Say &amp; Check';
+    };
+
+    recognition.onresult = (event) => {
+      const latest = event.results[event.results.length - 1];
+      if (!latest) return;
+      const alts = [];
+      for (let i = 0; i < latest.length; i++) {
+        alts.push(latest[i].transcript);
+      }
+      if (!latest.isFinal) {
+        feedbackEl.textContent = `Hearing: "${alts[0] || "..."}"`;
+        return;
+      }
+      gotResult = true;
+      finalTranscripts = alts;
+    };
+
+    recognition.onerror = (event) => {
+      const err = event && event.error;
+      stopPronunciationCheck();
+      if (err === "not-allowed" || err === "service-not-allowed") {
+        showPronunciationFallback(word, feedbackEl, "Microphone access was blocked.");
+      } else if (err === "no-speech") {
+        showPronunciationFallback(word, feedbackEl, "Didn't catch any voice.");
+      } else {
+        showPronunciationFallback(word, feedbackEl, "Voice check couldn't connect right now.");
+      }
+    };
+
+    recognition.onend = () => {
+      const hadResult = gotResult;
+      const captured = finalTranscripts.slice();
+      if (activeRecognition === recognition) {
+        activeRecognition = null;
+      }
+      if (activePronResetFn) {
+        activePronResetFn();
+        activePronResetFn = null;
+      }
+      if (!hadResult || !captured.length) {
+        if (feedbackEl.textContent.startsWith("Say ") || feedbackEl.textContent.startsWith("Hearing:")) {
+          showPronunciationFallback(word, feedbackEl, "No speech detected.");
+        }
+        return;
+      }
+
+      const outcome = evaluatePronunciation(word, captured);
+      const info = D.getWordInfo(word, state.customCache);
+      feedbackEl.hidden = false;
+      feedbackEl.innerHTML = "";
+
+      const msgDiv = document.createElement("div");
+      if (outcome.status === "good") {
+        feedbackEl.className = "pron-feedback is-good";
+        msgDiv.textContent = `✓ Great pronunciation! You said "${outcome.heard}" — matched "${word}".`;
+        feedbackEl.appendChild(msgDiv);
+      } else if (outcome.status === "close") {
+        feedbackEl.className = "pron-feedback is-close";
+        msgDiv.textContent = `Almost there! I heard "${outcome.heard}". Try each syllable slowly: ${info.syllables.join(" · ")}`;
+        feedbackEl.appendChild(msgDiv);
+      } else {
+        feedbackEl.className = "pron-feedback is-retry";
+        msgDiv.textContent = `I heard "${outcome.heard}". Listen once more to "${word}", then try again!`;
+        feedbackEl.appendChild(msgDiv);
+      }
+
+      if (outcome.status !== "good") {
+        const actions = document.createElement("div");
+        actions.className = "pron-feedback-actions";
+
+        const hearBtn = document.createElement("button");
+        hearBtn.type = "button";
+        hearBtn.className = "btn btn-listen btn-sm";
+        hearBtn.textContent = "🔊 Hear again";
+        hearBtn.addEventListener("click", () => speakText(word, 0.7));
+
+        const retryBtn = document.createElement("button");
+        retryBtn.type = "button";
+        retryBtn.className = "btn btn-outline btn-sm";
+        retryBtn.textContent = "🎤 Try again";
+        retryBtn.addEventListener("click", () => startPronunciationCheck(word, btnEl, feedbackEl));
+
+        actions.appendChild(hearBtn);
+        actions.appendChild(retryBtn);
+        feedbackEl.appendChild(actions);
+      }
+    };
+
+    try {
+      recognition.start();
+    } catch (_) {
+      stopPronunciationCheck();
+      showPronunciationFallback(word, feedbackEl, "Could not start microphone.");
+    }
   }
 
   // ==================== READ ALOUD ====================
@@ -1120,6 +1567,10 @@
     } catch (_) {}
 
     $("sourceTextInput").value = "";
+    lastUploadedOcrFile = null;
+    $("ocrPreviewRow").hidden = true;
+    $("ocrErrorBox").hidden = true;
+    $("ocrProgressBox").hidden = true;
     updateWordCountBadge();
     syncDemoModeToggle();
     applyReadingSettings();
@@ -1166,13 +1617,37 @@
 
     $("ocrFileInput").addEventListener("change", (e) => {
       const file = e.target.files && e.target.files[0];
-      if (file) handleOcrUpload(file);
+      if (file) handleOcrUpload(file, false);
     });
 
-    $("uploadTileLabel").addEventListener("keydown", (e) => {
+    $("ocrRescanStrongBtn").addEventListener("click", () => {
+      if (lastUploadedOcrFile) {
+        handleOcrUpload(lastUploadedOcrFile, true);
+      }
+    });
+
+    const uploadTile = $("uploadTileLabel");
+    uploadTile.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
         $("ocrFileInput").click();
+      }
+    });
+    uploadTile.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      uploadTile.classList.add("is-dragover");
+    });
+    uploadTile.addEventListener("dragleave", () => {
+      uploadTile.classList.remove("is-dragover");
+    });
+    uploadTile.addEventListener("drop", (e) => {
+      e.preventDefault();
+      uploadTile.classList.remove("is-dragover");
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file && file.type.startsWith("image/")) {
+        handleOcrUpload(file, false);
+      } else {
+        showToast("Please drop an image file (PNG, JPG, WEBP).");
       }
     });
 
@@ -1198,6 +1673,10 @@
     $("warmupListenBtn").addEventListener("click", () => {
       const item = warmupWords[warmupIndex];
       if (item) speakText(item.word, parseFloat($("warmupSpeedSelect").value));
+    });
+    $("warmupCheckPronBtn").addEventListener("click", () => {
+      const item = warmupWords[warmupIndex];
+      if (item) startPronunciationCheck(item.word, $("warmupCheckPronBtn"), $("warmupPronFeedback"));
     });
     $("warmupSpeedSelect").addEventListener("change", (e) => {
       state.settings.speed = parseFloat(e.target.value);
@@ -1298,6 +1777,11 @@
     });
     $("sheetListenBtn").addEventListener("click", () => {
       if (activeSheetWord) speakText(activeSheetWord, state.settings.speed);
+    });
+    $("sheetCheckPronBtn").addEventListener("click", () => {
+      if (activeSheetWord) {
+        startPronunciationCheck(activeSheetWord, $("sheetCheckPronBtn"), $("sheetPronFeedback"));
+      }
     });
     $("sheetSaveBtn").addEventListener("click", () => {
       if (!activeSheetWord) return;

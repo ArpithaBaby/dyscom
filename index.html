@@ -143,6 +143,19 @@
             <span class="upload-sub">Upload a textbook page image (OCR runs in your browser)</span>
           </label>
 
+          <div id="ocrPreviewRow" class="ocr-preview-row" hidden>
+            <img id="ocrPreviewImg" class="ocr-preview-thumb" alt="Uploaded textbook page preview" />
+            <div class="ocr-preview-meta">
+              <strong id="ocrPreviewName">Scanned image</strong>
+              <span id="ocrPreviewHint" class="section-hint">Enhanced for clearer word scanning</span>
+              <div class="ocr-preview-actions">
+                <button type="button" id="ocrRescanStrongBtn" class="btn btn-outline btn-sm">
+                  Boost Contrast &amp; Re-scan
+                </button>
+              </div>
+            </div>
+          </div>
+
           <div id="ocrProgressBox" class="ocr-progress" hidden aria-live="polite">
             <div class="ocr-progress-head">
               <span id="ocrStatusText">Reading image text…</span>
@@ -226,8 +239,13 @@
             <button type="button" id="warmupListenBtn" class="btn btn-listen">
               <span aria-hidden="true">🔊</span> Listen
             </button>
+            <button type="button" id="warmupCheckPronBtn" class="btn btn-pronounce">
+              <span aria-hidden="true">🎤</span> Say &amp; Check
+            </button>
             <span id="voiceStatusHint" class="voice-hint"></span>
           </div>
+
+          <div id="warmupPronFeedback" class="pron-feedback" hidden aria-live="polite"></div>
 
           <div class="meaning-cards">
             <div class="meaning-box meaning-en">
@@ -497,10 +515,15 @@
       <button type="button" id="sheetListenBtn" class="btn btn-listen">
         <span aria-hidden="true">🔊</span> Listen
       </button>
+      <button type="button" id="sheetCheckPronBtn" class="btn btn-pronounce">
+        <span aria-hidden="true">🎤</span> Say &amp; Check
+      </button>
       <button type="button" id="sheetSaveBtn" class="btn btn-primary">
         + Save to my words
       </button>
     </div>
+
+    <div id="sheetPronFeedback" class="pron-feedback" hidden aria-live="polite"></div>
 
     <div class="meaning-cards">
       <div class="meaning-box meaning-en">

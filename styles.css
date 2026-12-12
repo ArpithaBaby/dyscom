@@ -603,8 +603,46 @@ select:focus-visible,
   transition: border-color 0.15s ease, background 0.15s ease;
 }
 
-.upload-tile:hover {
+.upload-tile:hover,
+.upload-tile.is-dragover {
   border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.ocr-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 12px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.ocr-preview-thumb {
+  width: 72px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: #fff;
+}
+
+.ocr-preview-meta {
+  flex: 1;
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ocr-preview-actions {
+  margin-top: 4px;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .upload-icon {
@@ -884,7 +922,62 @@ body[data-theme="contrast"] .pill-accent {
   justify-content: center;
   gap: 10px;
   flex-wrap: wrap;
-  margin-bottom: 20px;
+  margin-bottom: 14px;
+}
+
+.btn-pronounce {
+  background: var(--bg-surface);
+  color: var(--text-main);
+  border-color: var(--primary);
+}
+
+.btn-pronounce:hover {
+  background: var(--primary-soft);
+}
+
+.btn-pronounce.is-listening {
+  background: var(--accent-warm-soft);
+  border-color: var(--accent-warm);
+  animation: pulseMic 1.2s ease-in-out infinite;
+}
+
+@keyframes pulseMic {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(217, 119, 6, 0.35); }
+  50% { box-shadow: 0 0 0 6px rgba(217, 119, 6, 0); }
+}
+
+.pron-feedback {
+  margin: 0 auto 16px;
+  max-width: 560px;
+  padding: 12px 15px;
+  border-radius: var(--radius-md);
+  font-size: 0.94rem;
+  font-weight: 500;
+  text-align: left;
+  border: 1.5px solid var(--border-color);
+  background: var(--bg-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pron-feedback.is-good {
+  background: var(--success-bg);
+  border-color: var(--success-text);
+  color: var(--success-text);
+}
+
+.pron-feedback.is-close,
+.pron-feedback.is-retry {
+  background: var(--tricky-bg);
+  border-color: var(--tricky-border);
+  color: var(--text-main);
+}
+
+.pron-feedback-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .voice-hint {
