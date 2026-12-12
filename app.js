@@ -213,10 +213,14 @@
     if (currentStep === "read" && stepName !== "read") {
       stopReadAloud();
     }
+    if (stepName !== "read") {
+      setAidsPanel(false);
+    }
 
     currentStep = stepName;
     const steps = ["scan", "warmup", "read", "practice"];
     const activeIdx = steps.indexOf(stepName);
+    document.body.classList.toggle("is-step-read", stepName === "read");
 
     steps.forEach((s, idx) => {
       const sec = $("step-" + s);
@@ -251,6 +255,49 @@
   function getActiveText() {
     const ta = $("sourceTextInput");
     return (ta ? ta.value : "") || state.currentText || "";
+  }
+
+  // ==================== FRIENDLY UI v2 HELPERS ====================
+  // Single-focus home: the editor only appears after the student picks an action.
+  function revealScanEditor(options) {
+    const editor = $("scanEditor");
+    if (!editor) return;
+    const wasHidden = editor.hidden;
+    editor.hidden = false;
+    if (wasHidden) {
+      editor.classList.add("is-just-opened");
+      setTimeout(() => editor.classList.remove("is-just-opened"), 400);
+      if (!options || options.scroll !== false) {
+        editor.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }
+    if (options && options.focusText) {
+      const ta = $("sourceTextInput");
+      if (ta) ta.focus({ preventScroll: true });
+    }
+  }
+
+  function setAidsPanel(open) {
+    const panel = $("aidsPanel");
+    if (!panel) return;
+    panel.hidden = !open;
+    document.body.classList.toggle("is-aids-open", open);
+    document.querySelectorAll("[data-aids-toggle]").forEach((btn) => {
+      btn.setAttribute("aria-expanded", String(open));
+    });
+    if (open && currentStep === "read") {
+      // Keep the line-focus band aligned if the panel changed layout
+      positionLineFocus(lastFocusClientY);
+    }
+  }
+
+  function speakVoiceInstructions(btn) {
+    const targetId = btn.getAttribute("data-voice-target");
+    const target = targetId ? $(targetId) : null;
+    if (!target) return;
+    speakText(target.textContent.replace(/\s+/g, " ").trim(), 0.85);
+    btn.classList.add("is-speaking");
+    setTimeout(() => btn.classList.remove("is-speaking"), 2200);
   }
 
   // ==================== STEP 1: SCAN & OCR ====================
@@ -1081,8 +1128,23 @@
     }
     if (btnEl) {
       btnEl.classList.remove("is-listening");
-      btnEl.innerHTML = '<span aria-hidden="true">🎤</span> Say &amp; Check';
+      btnEl.innerHTML = pronButtonIdleMarkup(btnEl);
     }
+  }
+
+  // Warm-up uses big circular buttons; the word sheet uses a normal button.
+  function pronButtonIdleMarkup(btnEl) {
+    if (btnEl && btnEl.classList.contains("circle-btn")) {
+      return '<span class="circle-icon" aria-hidden="true">🎤</span><span class="circle-label">Speak</span>';
+    }
+    return '<span aria-hidden="true">🎤</span> Say &amp; Check';
+  }
+
+  function pronButtonListeningMarkup(btnEl) {
+    if (btnEl && btnEl.classList.contains("circle-btn")) {
+      return '<span class="circle-icon" aria-hidden="true">🎙</span><span class="circle-label">Listening…</span>';
+    }
+    return '<span aria-hidden="true">🎙</span> Listening… (Tap to stop)';
   }
 
   function stopMediaRecording() {
@@ -1291,7 +1353,7 @@
       let gotResult = false;
 
       btnEl.classList.add("is-listening");
-      btnEl.innerHTML = '<span aria-hidden="true">🎙</span> Listening… (Tap to stop)';
+      btnEl.innerHTML = pronButtonListeningMarkup(btnEl);
       feedbackEl.hidden = false;
       feedbackEl.className = "pron-feedback";
       feedbackEl.textContent = `Say "${word}" clearly into your microphone…`;
@@ -1299,7 +1361,7 @@
       activeRecognition = recognition;
       activePronResetFn = () => {
         btnEl.classList.remove("is-listening");
-        btnEl.innerHTML = '<span aria-hidden="true">🎤</span> Say &amp; Check';
+        btnEl.innerHTML = pronButtonIdleMarkup(btnEl);
       };
 
       recognition.onresult = (event) => {
@@ -1528,7 +1590,7 @@
 
   function buildInsightSentence(sortedPatterns) {
     if (!sortedPatterns.length || sortedPatterns[0].count === 0) {
-      return "Tap words while reading or mark 'Still tricky' during Warm-up to discover your personal reading patterns.";
+      return "Tap words while reading or mark 'Need Practice' during Warm-up to discover your personal reading patterns.";
     }
     const top = sortedPatterns[0];
     if (top.key === "longSyllables") {
@@ -1924,6 +1986,7 @@
         $("sourceTextInput").value = D.DEMO_TEXT;
         updateWordCountBadge();
       }
+      revealScanEditor({ scroll: false });
       showToast("Demo Mode ON — 12 saved words & struggle profile loaded.");
     } else {
       state.profile = D.createEmptyProfile();
@@ -1961,14 +2024,24 @@
     updateWordCountBadge();
     syncDemoModeToggle();
     applyReadingSettings();
+    renderPatternsView();
     setStep("scan");
     showToast("Your reading data has been reset.");
   }
 
   // ==================== EVENT WIRING ====================
+  function syncHeaderHeight() {
+    const header = document.querySelector(".app-header");
+    if (!header) return;
+    document.documentElement.style.setProperty("--header-h", header.offsetHeight + "px");
+  }
+
   function init() {
+    syncHeaderHeight();
+    window.addEventListener("resize", syncHeaderHeight);
     if (state.currentText) {
       $("sourceTextInput").value = state.currentText;
+      revealScanEditor({ scroll: false });
     }
     updateWordCountBadge();
     syncDemoModeToggle();
@@ -1987,13 +2060,29 @@
       btn.addEventListener("click", () => setStep(btn.dataset.step));
     });
 
+    // Friendly UI v2: reading-style panel (floating Aa pill + topbar button)
+    document.querySelectorAll("[data-aids-toggle]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const panel = $("aidsPanel");
+        setAidsPanel(panel ? panel.hidden : true);
+      });
+    });
+
+    // Friendly UI v2: "Read instructions" speaker on every screen
+    document.querySelectorAll(".voice-help-btn[data-voice-target]").forEach((btn) => {
+      btn.addEventListener("click", () => speakVoiceInstructions(btn));
+    });
+
     // Step 1: Scan
+    $("openPasteBtn").addEventListener("click", () => revealScanEditor({ focusText: true }));
+
     $("tryDemoTextBtn").addEventListener("click", () => {
       $("sourceTextInput").value = D.DEMO_TEXT;
       state.currentText = D.DEMO_TEXT;
       saveState();
       updateWordCountBadge();
       showToast("Class 10 science demo passage loaded.");
+      revealScanEditor();
     });
 
     $("sourceTextInput").addEventListener("input", () => {
@@ -2004,7 +2093,10 @@
 
     $("ocrFileInput").addEventListener("change", (e) => {
       const file = e.target.files && e.target.files[0];
-      if (file) handleOcrUpload(file, false);
+      if (file) {
+        revealScanEditor();
+        handleOcrUpload(file, false);
+      }
     });
 
     $("ocrRescanStrongBtn").addEventListener("click", () => {
@@ -2032,6 +2124,7 @@
       uploadTile.classList.remove("is-dragover");
       const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
       if (file && file.type.startsWith("image/")) {
+        revealScanEditor();
         handleOcrUpload(file, false);
       } else {
         showToast("Please drop an image file (PNG, JPG, WEBP).");

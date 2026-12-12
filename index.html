@@ -2,9 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>DyScom — Prepare Before You Read</title>
   <meta name="description" content="DyScom is a cognitive reading coach for students with dyslexia in Kerala. It learns your struggle patterns and pre-teaches tricky words in English and Malayalam before you read." />
+  <meta name="theme-color" content="#F8F6F1" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600;700&family=Noto+Sans+Malayalam:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -13,7 +14,7 @@
   <script defer src="data.js"></script>
   <script defer src="app.js"></script>
 </head>
-<body data-theme="cream" data-font="lexend">
+<body data-theme="cream" data-font="lexend" class="is-step-scan">
   <a href="#main-content" class="skip-link">Skip to main content</a>
 
   <header class="app-header">
@@ -37,7 +38,7 @@
       <div class="header-controls">
         <div class="demo-toggle-wrap">
           <label class="switch-label" for="demoModeToggle">
-            <span>Demo Mode</span>
+            <span><span class="demo-label-full">Demo Mode</span><span class="demo-label-short">Demo</span></span>
             <button
               type="button"
               id="demoModeToggle"
@@ -61,6 +62,7 @@
       <ol class="stepper" id="stepperList">
         <li>
           <button type="button" class="step-btn is-active" data-step="scan" aria-current="step">
+            <span class="step-icon" aria-hidden="true">📷</span>
             <span class="step-num">1</span>
             <span class="step-label">Scan</span>
           </button>
@@ -68,6 +70,7 @@
         <li class="step-connector" aria-hidden="true"></li>
         <li>
           <button type="button" class="step-btn" data-step="warmup">
+            <span class="step-icon" aria-hidden="true">🔥</span>
             <span class="step-num">2</span>
             <span class="step-label">Warm-up</span>
           </button>
@@ -75,6 +78,7 @@
         <li class="step-connector" aria-hidden="true"></li>
         <li>
           <button type="button" class="step-btn" data-step="read">
+            <span class="step-icon" aria-hidden="true">📖</span>
             <span class="step-num">3</span>
             <span class="step-label">Read</span>
           </button>
@@ -82,8 +86,9 @@
         <li class="step-connector" aria-hidden="true"></li>
         <li>
           <button type="button" class="step-btn" data-step="practice">
+            <span class="step-icon" aria-hidden="true">⭐</span>
             <span class="step-num">4</span>
-            <span class="step-label">Practice</span>
+            <span class="step-label">Progress</span>
           </button>
         </li>
       </ol>
@@ -94,55 +99,55 @@
     <!-- Toast / Status Region -->
     <div id="toastBanner" class="toast-banner" role="status" aria-live="polite" hidden></div>
 
-    <!-- ==================== STEP 1: SCAN ==================== -->
+    <!-- ==================== STEP 1: SCAN (CALM ACTION HUB) ==================== -->
     <section id="step-scan" class="step-section is-active" aria-labelledby="scanHeading">
-      <div class="hero-card">
-        <p class="hero-kicker">English Textbooks • Malayalam Support • Built for Kerala Students</p>
-        <h1 id="scanHeading" class="hero-tagline">
-          Other tools rescue you mid-sentence. <span class="accent-underline">DyScom prepares you before you start.</span>
-        </h1>
-        <p class="hero-sub">
-          Add any textbook page below. DyScom spots the words your brain might trip on, warms you up in 30 seconds, and builds your personal reading profile.
+      <div class="home-hero">
+        <h1 id="scanHeading" class="hero-tagline">Prepare before you start reading.</h1>
+        <p class="hero-sub">DyScom finds the words you may trip on and warms them up in 30 seconds.</p>
+        <button type="button" class="voice-help-btn" data-voice-target="homeVoiceText">
+          <span aria-hidden="true">🔊</span> Hear what DyScom does
+        </button>
+        <p id="homeVoiceText" class="sr-only">
+          DyScom is your reading coach. Take a photo of a textbook page, or paste some text. We then warm up the hard
+          words for thirty seconds, and you read with help. Everything stays on your device.
         </p>
+      </div>
 
-        <div class="diff-grid" aria-label="How DyScom is different">
-          <div class="diff-card">
-            <span class="diff-badge" aria-hidden="true">01</span>
-            <h2>Prepares you BEFORE reading</h2>
-            <p>Pre-teaches tricky words up front instead of only rescuing you after you get stuck.</p>
-          </div>
-          <div class="diff-card">
-            <span class="diff-badge" aria-hidden="true">02</span>
-            <h2>Learns YOUR struggle patterns</h2>
-            <p>Notices if you pause on 4+ syllable words, b/d letters, or silent blends — and adapts.</p>
-          </div>
-          <div class="diff-card">
-            <span class="diff-badge" aria-hidden="true">03</span>
-            <h2>Explains in Malayalam + English</h2>
-            <p>Clear syllables, Indian-English audio, and simple Malayalam meanings side by side.</p>
-          </div>
+      <div class="action-hub">
+        <label class="action-tile action-tile-snap" for="ocrFileInput" tabindex="0" id="uploadTileLabel">
+          <input type="file" id="ocrFileInput" accept="image/*" capture="environment" class="sr-only" />
+          <span class="action-icon" aria-hidden="true">📷</span>
+          <span class="action-title">Take a Photo of a Page</span>
+          <span class="action-sub">Fast shadow-clean scan</span>
+        </label>
+
+        <div class="action-hub-row">
+          <button type="button" class="action-tile action-tile-small" id="openPasteBtn">
+            <span class="action-icon" aria-hidden="true">📋</span>
+            <span class="action-title">Paste Text</span>
+            <span class="action-sub">Type any passage</span>
+          </button>
+          <button type="button" class="action-tile action-tile-small" id="tryDemoTextBtn">
+            <span class="action-icon" aria-hidden="true">✨</span>
+            <span class="action-title">Demo Story</span>
+            <span class="action-sub">Class 10 sample</span>
+          </button>
         </div>
       </div>
 
-      <div class="card scan-card">
+      <p class="privacy-note"><span aria-hidden="true">🔒</span> Everything stays on your device</p>
+
+      <!-- Editor panel: revealed by any of the three actions -->
+      <div id="scanEditor" class="card scan-editor" hidden>
         <div class="card-header-row">
           <div>
-            <h2 class="section-title">Step 1: Add your textbook page</h2>
-            <p class="section-hint">Take a photo, paste text, or load our Class 10 science sample.</p>
+            <h2 class="section-title">Your textbook page</h2>
+            <p class="section-hint">Check the words look right, then start.</p>
           </div>
-          <button type="button" id="tryDemoTextBtn" class="btn btn-secondary">
-            <span aria-hidden="true">✨</span> Try Demo Text
-          </button>
+          <span id="wordCountBadge" class="pill pill-muted">0 words</span>
         </div>
 
         <div class="input-methods">
-          <label class="upload-tile" for="ocrFileInput" tabindex="0" id="uploadTileLabel">
-            <input type="file" id="ocrFileInput" accept="image/*" capture="environment" class="sr-only" />
-            <span class="upload-icon" aria-hidden="true">📷</span>
-            <span class="upload-title">Photo or Screenshot</span>
-            <span class="upload-sub">Upload a textbook page image (OCR runs in your browser)</span>
-          </label>
-
           <div id="ocrPreviewRow" class="ocr-preview-row" hidden>
             <img id="ocrPreviewImg" class="ocr-preview-thumb" alt="Uploaded textbook page preview" />
             <div class="ocr-preview-meta">
@@ -170,15 +175,12 @@
         </div>
 
         <div class="textarea-wrap">
-          <div class="textarea-header">
-            <label for="sourceTextInput" class="input-label">Paste or edit your passage</label>
-            <span id="wordCountBadge" class="pill pill-muted">0 words</span>
-          </div>
+          <label for="sourceTextInput" class="input-label">Paste or edit your passage</label>
           <textarea
             id="sourceTextInput"
             class="source-textarea"
             rows="6"
-            placeholder="Paste an English paragraph here, upload a textbook photo above, or tap 'Try Demo Text'..."
+            placeholder="Paste an English paragraph here…"
           ></textarea>
         </div>
 
@@ -187,29 +189,59 @@
             Start Reading Prep <span aria-hidden="true">→</span>
           </button>
           <button type="button" id="quickPatternsBtn" class="btn btn-outline">
-            Open My Patterns
+            My Patterns
           </button>
         </div>
       </div>
+
+      <details class="how-it-works">
+        <summary class="how-it-works-summary">How it works</summary>
+        <div class="diff-grid" aria-label="How DyScom is different">
+          <div class="diff-card">
+            <span class="diff-badge" aria-hidden="true">01</span>
+            <h2>Prepares you BEFORE reading</h2>
+            <p>Pre-teaches tricky words up front instead of only rescuing you after you get stuck.</p>
+          </div>
+          <div class="diff-card">
+            <span class="diff-badge" aria-hidden="true">02</span>
+            <h2>Learns YOUR struggle patterns</h2>
+            <p>Notices if you pause on 4+ syllable words, b/d letters, or silent blends — and adapts.</p>
+          </div>
+          <div class="diff-card">
+            <span class="diff-badge" aria-hidden="true">03</span>
+            <h2>Explains in Malayalam + English</h2>
+            <p>Clear syllables, Indian-English audio, and simple Malayalam meanings side by side.</p>
+          </div>
+        </div>
+      </details>
     </section>
 
     <!-- ==================== STEP 2: WARM-UP ==================== -->
     <section id="step-warmup" class="step-section" aria-labelledby="warmupHeading" hidden>
       <div class="card warmup-summary-card">
         <div class="summary-top">
-          <div>
+          <div class="summary-text">
             <span class="pill pill-warm" id="warmupProfileBadge">Personal Struggle Profile</span>
             <h1 id="warmupHeading" class="section-title summary-headline">
-              We found <span id="trickyCountNum">0</span> words you may find tricky. Let's warm up in 30 seconds.
+              <span id="trickyCountNum">0</span> words to warm up
             </h1>
             <p class="section-hint" id="warmupSummarySub">
-              Flagged words are highlighted below. Tap Listen, check the Malayalam meaning, and tell DyScom how each word feels.
+              Listen, check the Malayalam meaning, and tell DyScom how each word feels.
             </p>
           </div>
-          <button type="button" id="skipToReadBtn" class="btn btn-ghost btn-sm">Skip to Read →</button>
+          <div class="summary-actions">
+            <button type="button" class="voice-help-btn btn-sm" data-voice-target="warmupVoiceText">
+              <span aria-hidden="true">🔊</span> Read instructions
+            </button>
+            <button type="button" id="skipToReadBtn" class="btn btn-ghost btn-sm">Skip to Read →</button>
+          </div>
         </div>
+        <p id="warmupVoiceText" class="sr-only">
+          Let's warm up. For each word, tap Listen to hear it, then tap Speak and say it yourself. Read the Malayalam
+          meaning. If the word still feels hard, tap Need Practice. If it feels easy, tap Ready.
+        </p>
 
-        <details class="highlighted-preview-details" open>
+        <details class="highlighted-preview-details">
           <summary class="preview-toggle">Highlighted passage preview</summary>
           <div id="highlightedPassagePreview" class="highlighted-passage" aria-label="Passage with tricky words highlighted"></div>
         </details>
@@ -235,15 +267,17 @@
           <h2 id="warmupWordTitle" class="warmup-word-big">photosynthesis</h2>
           <div id="warmupSyllables" class="syllables-row" aria-label="Syllable breakdown"></div>
 
-          <div class="listen-row">
-            <button type="button" id="warmupListenBtn" class="btn btn-listen">
-              <span aria-hidden="true">🔊</span> Listen
+          <div class="listen-row circle-row">
+            <button type="button" id="warmupListenBtn" class="circle-btn circle-listen">
+              <span class="circle-icon" aria-hidden="true">🔊</span>
+              <span class="circle-label">Listen</span>
             </button>
-            <button type="button" id="warmupCheckPronBtn" class="btn btn-pronounce">
-              <span aria-hidden="true">🎤</span> Say &amp; Check
+            <button type="button" id="warmupCheckPronBtn" class="circle-btn circle-speak">
+              <span class="circle-icon" aria-hidden="true">🎤</span>
+              <span class="circle-label">Speak</span>
             </button>
-            <span id="voiceStatusHint" class="voice-hint"></span>
           </div>
+          <span id="voiceStatusHint" class="voice-hint"></span>
 
           <div id="warmupPronFeedback" class="pron-feedback" hidden aria-live="polite"></div>
 
@@ -261,10 +295,10 @@
 
         <div class="carousel-actions">
           <button type="button" id="warmupStillTrickyBtn" class="btn btn-tricky btn-lg">
-            <span aria-hidden="true">🔁</span> Still tricky
+            <span aria-hidden="true">🔁</span> Need Practice
           </button>
           <button type="button" id="warmupGotItBtn" class="btn btn-gotit btn-lg">
-            <span aria-hidden="true">✓</span> Got it
+            <span aria-hidden="true">✓</span> Ready!
           </button>
         </div>
       </div>
@@ -287,31 +321,64 @@
       </div>
     </section>
 
-    <!-- ==================== STEP 3: READ ==================== -->
+    <!-- ==================== STEP 3: READ (DISTRACTION-FREE) ==================== -->
     <section id="step-read" class="step-section" aria-labelledby="readHeading" hidden>
-      <div class="card toolbar-card">
-        <div class="toolbar-top">
-          <div>
-            <h1 id="readHeading" class="section-title">Step 3: Guided Reading</h1>
-            <p class="section-hint">Tap any word for syllables, audio, and Malayalam help. Every tap sharpens your profile.</p>
-          </div>
+      <div class="read-topbar">
+        <button type="button" id="backToWarmupBtn" class="btn btn-ghost btn-sm read-back">
+          <span aria-hidden="true">←</span> Warm-up
+        </button>
+        <h1 id="readHeading" class="sr-only">Step 3: Guided Reading</h1>
 
-          <div class="read-aloud-controls">
-            <button type="button" id="readAloudBtn" class="btn btn-primary">
-              <span aria-hidden="true">▶</span> Read Aloud
-            </button>
-            <button type="button" id="stopReadAloudBtn" class="btn btn-outline btn-sm" hidden>
-              Stop
-            </button>
-            <select id="readSpeedSelect" class="select-sm" aria-label="Read aloud speed">
-              <option value="0.7">0.7x</option>
-              <option value="0.85" selected>0.85x</option>
-              <option value="1">1.0x</option>
-              <option value="1.15">1.15x</option>
-            </select>
-          </div>
+        <div class="read-aloud-controls">
+          <button type="button" id="readAloudBtn" class="btn btn-primary btn-sm">
+            <span aria-hidden="true">▶</span> Read Aloud
+          </button>
+          <button type="button" id="stopReadAloudBtn" class="btn btn-outline btn-sm" hidden>
+            Stop
+          </button>
+          <select id="readSpeedSelect" class="select-sm" aria-label="Read aloud speed">
+            <option value="0.7">0.7x</option>
+            <option value="0.85" selected>0.85x</option>
+            <option value="1">1.0x</option>
+            <option value="1.15">1.15x</option>
+          </select>
+          <button type="button" class="voice-help-btn btn-icon" data-voice-target="readVoiceText" aria-label="Read page instructions">
+            <span aria-hidden="true">🔊</span>
+          </button>
+          <button type="button" class="aa-pill" data-aids-toggle aria-expanded="false" aria-controls="aidsPanel" aria-label="Reading style options">
+            Aa
+          </button>
+        </div>
+      </div>
+      <p id="readVoiceText" class="sr-only">
+        Tap any word to hear it and see its Malayalam meaning. Tap Read Aloud to hear the whole page. Tap A A to change
+        the size, spacing and paper colour.
+      </p>
+
+      <div class="card reader-surface-card" id="readerSurfaceCard">
+        <div id="lineFocusOverlay" class="line-focus-overlay" aria-hidden="true" hidden>
+          <div id="lineFocusTopMask" class="focus-mask focus-mask-top"></div>
+          <div id="lineFocusBand" class="focus-band"></div>
+          <div id="lineFocusBottomMask" class="focus-mask focus-mask-bottom"></div>
         </div>
 
+        <div id="readerTextContainer" class="reader-text" tabindex="0" aria-label="Interactive reading passage. Tap any word for help."></div>
+
+        <details class="reader-legend-details">
+          <summary class="reader-legend-summary">Colour key &amp; tips</summary>
+          <div class="reader-legend">
+            <span><span class="legend-swatch legend-flagged"></span> Warm-up word</span>
+            <span><span class="legend-swatch legend-saved"></span> Saved word</span>
+            <span>Tap any word to hear &amp; save it</span>
+          </div>
+        </details>
+      </div>
+
+      <div id="aidsPanel" class="aids-panel" hidden>
+        <div class="aids-panel-head">
+          <h2 class="section-title">Reading style</h2>
+          <button type="button" class="btn btn-ghost btn-icon" data-aids-toggle aria-label="Close reading style options">✕</button>
+        </div>
         <div class="aids-toolbar" role="region" aria-label="Reading aids">
           <div class="aid-group">
             <span class="aid-label">Font</span>
@@ -353,26 +420,11 @@
         </div>
       </div>
 
-      <div class="card reader-surface-card" id="readerSurfaceCard">
-        <div id="lineFocusOverlay" class="line-focus-overlay" aria-hidden="true" hidden>
-          <div id="lineFocusTopMask" class="focus-mask focus-mask-top"></div>
-          <div id="lineFocusBand" class="focus-band"></div>
-          <div id="lineFocusBottomMask" class="focus-mask focus-mask-bottom"></div>
-        </div>
-
-        <div id="readerTextContainer" class="reader-text" tabindex="0" aria-label="Interactive reading passage. Tap any word for help."></div>
-
-        <div class="reader-legend">
-          <span><span class="legend-swatch legend-flagged"></span> Warm-up word</span>
-          <span><span class="legend-swatch legend-saved"></span> Saved word</span>
-          <span>Tap any word to hear &amp; save it</span>
-        </div>
-      </div>
+      <button type="button" class="aa-float" data-aids-toggle aria-expanded="false" aria-controls="aidsPanel" aria-label="Reading style options">
+        Aa
+      </button>
 
       <div class="read-footer-actions">
-        <button type="button" id="backToWarmupBtn" class="btn btn-outline">
-          ← Back to Warm-up
-        </button>
         <button type="button" id="goToPracticeBtn" class="btn btn-primary btn-lg">
           See My Patterns &amp; Practice <span aria-hidden="true">→</span>
         </button>
@@ -397,7 +449,14 @@
           <div>
             <h1 id="practiceHeading" class="section-title">Your Personal Struggle Profile</h1>
             <p id="patternInsightSentence" class="insight-text">
-              Tap words while reading or mark "Still tricky" during Warm-up to discover your reading patterns.
+              Tap words while reading or mark "Need Practice" during Warm-up to discover your reading patterns.
+            </p>
+            <button type="button" class="voice-help-btn btn-sm" data-voice-target="practiceVoiceText">
+              <span aria-hidden="true">🔊</span> Read instructions
+            </button>
+            <p id="practiceVoiceText" class="sr-only">
+              This page shows what DyScom has learned about your reading. It counts the words you saved, the words you
+              mastered, and the words that are still tricky. Tap Recall Game to practice your saved words with no timer.
             </p>
           </div>
         </div>
