@@ -29,6 +29,7 @@
   // OCR & Pronunciation state
   let lastUploadedOcrFile = null;
   let lastOcrPreviewUrl = null;
+  let ocrJobCounter = 0;
   let activeRecognition = null;
   let activePronResetFn = null;
 
@@ -257,19 +258,39 @@
   }
 
   function cleanOcrText(raw) {
-    return String(raw || "")
+    let text = String(raw || "")
       .replace(/[\u2018\u2019]/g, "'")
       .replace(/[\u201C\u201D]/g, '"')
       .replace(/([A-Za-z])-\s*[\r\n]+\s*([A-Za-z])/g, "$1$2")
-      .replace(/[|~_`^]/g, " ")
-      .replace(/\r\n/g, "\n")
+      .replace(/[|~_`^§©®™]/g, " ")
+      .replace(/\r\n/g, "\n");
+
+    // Fix obvious digit-inside-letter OCR confusions (e.g. ch1orophyll, ph0to)
+    text = text
+      .replace(/([a-z])0([a-z])/g, "$1o$2")
+      .replace(/([a-z])1([a-z])/g, "$1l$2")
+      .replace(/\b0([a-z]{2,})/g, "o$1");
+
+    // Remove stray lines with no real letters (e.g. page numbers or border artifacts)
+    const lines = text
+      .split("\n")
+      .map((l) => l.replace(/[ \t]{2,}/g, " ").trim())
+      .filter((l) => l === "" || /[A-Za-z]{2,}/.test(l));
+
+    return lines
+      .join("\n")
       .replace(/\n{3,}/g, "\n\n")
       .replace(/([^\n])\n([^\n])/g, "$1 $2")
       .replace(/[ \t]{2,}/g, " ")
       .trim();
   }
 
-  function preprocessImageForOcr(file, strongContrast) {
+  function countValidWords(text) {
+    const words = String(text || "").match(/\b[A-Za-z]{2,}\b/g) || [];
+    return words.length;
+  }
+
+  function preprocessImageForOcr(file, strongAdaptive) {
     return new Promise((resolve, reject) => {
       const url = URL.createObjectURL(file);
       const img = new Image();
@@ -285,64 +306,130 @@
 
           let scale = 1;
           if (origW < 1200) {
-            scale = Math.min(2.5, 1600 / origW);
-          } else if (origW > 2200) {
+            scale = Math.min(2.6, 1600 / origW);
+          } else if (origW > 2000) {
             scale = 1800 / origW;
           }
 
           const targetW = Math.round(origW * scale);
           const targetH = Math.round(origH * scale);
-          const pad = 24;
+          const pad = 28;
+          const W = targetW + pad * 2;
+          const H = targetH + pad * 2;
 
           const canvas = document.createElement("canvas");
-          canvas.width = targetW + pad * 2;
-          canvas.height = targetH + pad * 2;
+          canvas.width = W;
+          canvas.height = H;
           const ctx = canvas.getContext("2d", { willReadFrequently: true });
 
-          // White padding helps Tesseract detect edges cleanly
           ctx.fillStyle = "#FFFFFF";
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.fillRect(0, 0, W, H);
           ctx.imageSmoothingEnabled = true;
           ctx.imageSmoothingQuality = "high";
           ctx.drawImage(img, pad, pad, targetW, targetH);
 
-          const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const imgData = ctx.getImageData(0, 0, W, H);
           const d = imgData.data;
-          const len = d.length;
-          const lum = new Uint8Array(len / 4);
-          let sum = 0;
-          let minL = 255;
-          let maxL = 0;
+          const total = W * H;
+          const gray = new Uint8Array(total);
 
-          for (let i = 0, j = 0; i < len; i += 4, j++) {
-            const g = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
-            lum[j] = g;
-            sum += g;
-            if (g < minL) minL = g;
-            if (g > maxL) maxL = g;
+          for (let i = 0, j = 0; j < total; i += 4, j++) {
+            gray[j] = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
           }
 
-          const mean = sum / lum.length;
-          const invert = mean < 115; // dark-mode screenshot -> invert to dark text on white
-          const span = Math.max(20, maxL - minL);
-          const threshold = strongContrast ? 148 : 0;
-
-          for (let i = 0, j = 0; i < len; i += 4, j++) {
-            let v = ((lum[j] - minL) * 255) / span;
-            if (invert) v = 255 - v;
-
-            if (strongContrast) {
-              // Soft-thresholded high-contrast binarization for shadowy camera photos
-              v = v < threshold ? Math.max(0, v * 0.45) : Math.min(255, 225 + (v - threshold) * 0.28);
-            } else {
-              // Gentle S-curve contrast boost
-              v = Math.max(0, Math.min(255, (v - 128) * 1.35 + 132));
+          // Sample center region only so dark desks/borders never trigger dark-mode inversion
+          let centerDark = 0;
+          let centerCount = 0;
+          const x0 = Math.floor(W * 0.2);
+          const x1 = Math.floor(W * 0.8);
+          const y0 = Math.floor(H * 0.2);
+          const y1 = Math.floor(H * 0.8);
+          for (let y = y0; y < y1; y += 2) {
+            for (let x = x0; x < x1; x += 2) {
+              centerCount += 1;
+              if (gray[y * W + x] < 95) centerDark += 1;
             }
+          }
+          const isDarkMode = centerCount > 0 && centerDark / centerCount > 0.72;
+          if (isDarkMode) {
+            for (let j = 0; j < total; j++) {
+              gray[j] = 255 - gray[j];
+            }
+          }
 
-            d[i] = v;
-            d[i + 1] = v;
-            d[i + 2] = v;
-            d[i + 3] = 255;
+          // Mild 3x3 unsharp pass to crisp up soft camera text
+          const sharp = new Uint8Array(total);
+          for (let y = 0; y < H; y++) {
+            for (let x = 0; x < W; x++) {
+              const idx = y * W + x;
+              if (x === 0 || y === 0 || x === W - 1 || y === H - 1) {
+                sharp[idx] = gray[idx];
+                continue;
+              }
+              const val =
+                5 * gray[idx] -
+                gray[idx - 1] -
+                gray[idx + 1] -
+                gray[idx - W] -
+                gray[idx + W];
+              sharp[idx] = val < 0 ? 0 : val > 255 ? 255 : val;
+            }
+          }
+
+          // Build 2D integral image for fast O(1) local shadow/lighting removal
+          const stride = W + 1;
+          const integral = new Float64Array((W + 1) * (H + 1));
+          for (let y = 1; y <= H; y++) {
+            let rowSum = 0;
+            const rowOff = y * stride;
+            const prevOff = (y - 1) * stride;
+            const gOff = (y - 1) * W;
+            for (let x = 1; x <= W; x++) {
+              rowSum += sharp[gOff + (x - 1)];
+              integral[rowOff + x] = integral[prevOff + x] + rowSum;
+            }
+          }
+
+          const radius = Math.max(18, Math.min(48, Math.round(W / 36)));
+          for (let y = 0; y < H; y++) {
+            const top = Math.max(0, y - radius);
+            const bot = Math.min(H - 1, y + radius);
+            for (let x = 0; x < W; x++) {
+              const left = Math.max(0, x - radius);
+              const right = Math.min(W - 1, x + radius);
+              const area = (right - left + 1) * (bot - top + 1);
+              const sum =
+                integral[(bot + 1) * stride + (right + 1)] -
+                integral[top * stride + (right + 1)] -
+                integral[(bot + 1) * stride + left] +
+                integral[top * stride + left];
+              const localMean = sum / area;
+              const px = sharp[y * W + x];
+
+              let out;
+              if (strongAdaptive) {
+                // Bradley adaptive threshold for shadowy/uneven phone photos
+                out = px < localMean * 0.87 ? 15 : 255;
+              } else {
+                // Smooth local background normalization (keeps anti-aliasing for screenshots & clean photos)
+                if (localMean < 25) {
+                  out = px;
+                } else {
+                  const ratio = px / localMean;
+                  if (ratio >= 0.96) {
+                    out = 255;
+                  } else {
+                    out = Math.max(0, Math.min(255, Math.round((ratio - 0.35) * 390)));
+                  }
+                }
+              }
+
+              const di = (y * W + x) * 4;
+              d[di] = out;
+              d[di + 1] = out;
+              d[di + 2] = out;
+              d[di + 3] = 255;
+            }
           }
 
           ctx.putImageData(imgData, 0, 0);
@@ -373,9 +460,6 @@
         logger: onProgress
       });
       try {
-        await worker.setParameters({
-          preserve_interword_spaces: "1"
-        });
         const res = await worker.recognize(imageSource);
         return res;
       } finally {
@@ -387,6 +471,7 @@
 
   async function handleOcrUpload(file, strongContrast) {
     if (!file) return;
+    const jobId = ++ocrJobCounter;
     lastUploadedOcrFile = file;
 
     const previewRow = $("ocrPreviewRow");
@@ -406,13 +491,13 @@
     previewImg.src = lastOcrPreviewUrl;
     previewName.textContent = file.name || "Uploaded image";
     previewHint.textContent = strongContrast
-      ? "High-contrast scan mode applied"
-      : "Auto-enhanced for clearer word scanning";
+      ? "Shadow-removal B&W scan applied"
+      : "Local lighting & sharpness enhanced";
     previewRow.hidden = false;
 
     errorBox.hidden = true;
     progressBox.hidden = false;
-    statusText.textContent = "Enhancing image for OCR…";
+    statusText.textContent = "Removing shadows & sharpening text…";
     percentText.textContent = "5%";
     fill.style.width = "5%";
 
@@ -425,14 +510,8 @@
     }
 
     try {
-      let processedBlob = file;
-      try {
-        processedBlob = await preprocessImageForOcr(file, Boolean(strongContrast));
-      } catch (_) {
-        processedBlob = file;
-      }
-
       const onProgress = (m) => {
+        if (jobId !== ocrJobCounter) return;
         if (m && m.status) {
           statusText.textContent = m.status.charAt(0).toUpperCase() + m.status.slice(1) + "…";
         }
@@ -443,25 +522,54 @@
         }
       };
 
-      const result = await runTesseract(processedBlob, onProgress);
-      const rawText = result && result.data && result.data.text ? result.data.text : "";
-      const extracted = cleanOcrText(rawText);
+      let blobA = file;
+      try {
+        blobA = await preprocessImageForOcr(file, Boolean(strongContrast));
+      } catch (_) {
+        blobA = file;
+      }
+      if (jobId !== ocrJobCounter) return;
+
+      const resA = await runTesseract(blobA, onProgress);
+      if (jobId !== ocrJobCounter) return;
+
+      let bestText = cleanOcrText(resA && resA.data ? resA.data.text : "");
+      let bestConf = resA && resA.data && typeof resA.data.confidence === "number" ? resA.data.confidence : 0;
+
+      // Auto-retry with Bradley adaptive B&W if initial pass had low confidence or few words
+      if (!strongContrast && (bestConf < 68 || countValidWords(bestText) < 4)) {
+        statusText.textContent = "Refining scan for uneven lighting…";
+        try {
+          const blobB = await preprocessImageForOcr(file, true);
+          if (jobId !== ocrJobCounter) return;
+          const resB = await runTesseract(blobB, onProgress);
+          if (jobId !== ocrJobCounter) return;
+          const textB = cleanOcrText(resB && resB.data ? resB.data.text : "");
+          const confB = resB && resB.data && typeof resB.data.confidence === "number" ? resB.data.confidence : 0;
+          if (countValidWords(textB) > countValidWords(bestText) || (countValidWords(textB) >= countValidWords(bestText) && confB > bestConf)) {
+            bestText = textB;
+            bestConf = confB;
+            previewHint.textContent = "Auto-refined with shadow removal";
+          }
+        } catch (_) {}
+      }
 
       progressBox.hidden = true;
 
-      if (!extracted) {
+      if (!bestText) {
         errorBox.hidden = false;
         errorBox.textContent =
-          "No readable English text found. Try 'Boost Contrast & Re-scan', upload a sharper photo, or paste text below.";
+          "No readable English text found. Try cropping closer to the paragraph, 'Boost Contrast & Re-scan', or pasting text below.";
         return;
       }
 
-      $("sourceTextInput").value = extracted;
-      state.currentText = extracted;
+      $("sourceTextInput").value = bestText;
+      state.currentText = bestText;
       saveState();
       updateWordCountBadge();
       showToast("Text scanned! Review or edit below, then tap Start Reading Prep.");
     } catch (_) {
+      if (jobId !== ocrJobCounter) return;
       progressBox.hidden = true;
       errorBox.hidden = false;
       errorBox.textContent =
